@@ -1,5 +1,7 @@
 # Chromium CDP CLI Design
 
+Status: not implemented. The repo pivoted to the Fastwork seller CLI and MCP server; this plan is kept for reference.
+
 ## Goals
 
 Build Linux CLI that installs versioned Chrome for Testing releases, launches browser with CDP, and captures full request/response metadata and bodies. Keep browser management in `fastworks-mcp`; keep reusable CDP capture and proxy logic in `cdp-logs`.
