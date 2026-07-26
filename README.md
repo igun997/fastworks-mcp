@@ -1,5 +1,8 @@
 # fastworks-mcp
 
+[![CI](https://github.com/igun997/fastworks-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/igun997/fastworks-mcp/actions/workflows/ci.yml)
+[![Release](https://github.com/igun997/fastworks-mcp/actions/workflows/autotag.yml/badge.svg)](https://github.com/igun997/fastworks-mcp/releases/latest)
+
 Go CLI and MCP server for Fastwork freelancers. Log in once, keep the session on disk, then manage orders, services, chat, withdrawals, stats, and online presence from a terminal or from an AI agent.
 
 Two binaries:
@@ -16,18 +19,31 @@ Two binaries:
 
 ## Install
 
+Prebuilt binaries (linux and darwin on amd64/arm64, windows amd64) ship with every release:
+
 ```bash
-git clone git@github.com:igun997/fastworks-mcp.git
-cd fastworks-mcp
-go build -o bin/fastworks ./cmd/fastworks
-go build -o bin/fastworks-mcp ./cmd/fastworks-mcp
+VERSION=$(curl -fsSL https://api.github.com/repos/igun997/fastworks-mcp/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4)
+curl -fsSL "https://github.com/igun997/fastworks-mcp/releases/download/${VERSION}/fastworks-mcp_${VERSION}_linux_amd64.tar.gz" | tar -xz
+cd "fastworks-mcp_${VERSION}_linux_amd64"
+./fastworks version
 ```
 
-Or install into `$GOBIN`:
+Each release also carries `checksums.txt`; verify with `sha256sum -c checksums.txt`.
+
+With the Go toolchain:
 
 ```bash
 go install github.com/igun997/fastworks-mcp/cmd/fastworks@latest
 go install github.com/igun997/fastworks-mcp/cmd/fastworks-mcp@latest
+```
+
+From source:
+
+```bash
+git clone git@github.com:igun997/fastworks-mcp.git
+cd fastworks-mcp
+make build           # bin/fastworks and bin/fastworks-mcp, version stamped from git
+make check           # gofmt + vet + tests
 ```
 
 ## Quick start
@@ -156,15 +172,71 @@ fastworks-mcp                 # stdio, realtime chat socket on by default
 fastworks-mcp --profile work --presence 30m
 ```
 
-Client config example (Claude Desktop, Cursor, pi, any MCP client):
+### Client configuration
+
+Use an absolute path to the binary. Every client below takes the same server block.
+
+Claude Desktop — `~/.config/Claude/claude_desktop_config.json` on Linux, `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS:
 
 ```json
 {
   "mcpServers": {
     "fastwork": {
-      "command": "/absolute/path/to/bin/fastworks-mcp",
+      "command": "/home/you/bin/fastworks-mcp",
       "args": ["--presence", "30m"]
     }
+  }
+}
+```
+
+Cursor — `~/.cursor/mcp.json` (or `.cursor/mcp.json` inside a project):
+
+```json
+{
+  "mcpServers": {
+    "fastwork": {
+      "command": "/home/you/bin/fastworks-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+pi — `~/.pi/agent/mcp.json`, `directTools` exposes the tools without the gateway wrapper:
+
+```json
+{
+  "mcpServers": {
+    "fastwork": {
+      "command": "/home/you/bin/fastworks-mcp",
+      "args": ["--presence", "30m"],
+      "directTools": true
+    }
+  }
+}
+```
+
+VS Code (GitHub Copilot agent mode) — `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "fastwork": {
+      "type": "stdio",
+      "command": "/home/you/bin/fastworks-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+Separate accounts get separate profiles, one server entry each:
+
+```json
+{
+  "mcpServers": {
+    "fastwork-main": { "command": "/home/you/bin/fastworks-mcp", "args": ["--profile", "main"] },
+    "fastwork-agency": { "command": "/home/you/bin/fastworks-mcp", "args": ["--profile", "agency"] }
   }
 }
 ```
@@ -226,10 +298,30 @@ These write to the live Fastwork account. The CLI asks for an explicit flag and 
 ## Tests
 
 ```bash
-go test ./...
+make check           # gofmt check, go vet, go test ./...
+go test -race ./...
 ```
 
 Tests run against `httptest` fakes, including a Phoenix websocket stub, so no live Fastwork account is needed.
+
+## CI and releases
+
+| Workflow | Trigger | What it does |
+| --- | --- | --- |
+| `ci.yml` | push to `main`/`feat/**`/`fix/**`, PRs to `main` | gofmt check, `go vet`, `go test -race`, builds both binaries, smoke-tests `tools/list` |
+| `autotag.yml` | push to `main`, manual | reads Conventional Commits since the last tag, picks the next semver, pushes the tag, then calls the release workflow |
+| `release.yml` | tag `v*`, manual, or called by `autotag.yml` | cross-compiles five targets, packages archives with README and docs, writes `checksums.txt`, publishes the GitHub release |
+
+Tagging rules used by `autotag.yml`:
+
+| Commit subject | Bump |
+| --- | --- |
+| `feat!: …` or a `BREAKING CHANGE` footer | major |
+| `feat: …` | minor |
+| `fix: …`, `perf: …`, `refactor: …`, `revert: …` | patch |
+| only `chore: …`, `docs: …`, `test: …`, `ci: …` | no release |
+
+Manual override: run the "Auto tag and release" workflow and pick `patch`, `minor`, or `major`. To publish an existing tag again, run "Release" with that tag. Version strings are stamped into both binaries, so `fastworks version` and `fastworks-mcp --version` report the released tag.
 
 ## Layout
 
@@ -241,7 +333,8 @@ internal/chat/          chat REST client and Phoenix socket
 internal/session/       session store, persistent cookie jar, JWT decoding
 internal/cliapp/        CLI commands
 internal/mcpserver/     JSON-RPC/MCP plumbing and tool definitions
-docs/                   endpoint notes and design docs
+docs/                   endpoint and field reference
+.github/workflows/      CI, auto tagging, release
 ```
 
 ## Docs
@@ -254,4 +347,5 @@ docs/                   endpoint notes and design docs
 - Fastwork publishes no public API. Endpoints were observed from the seller and chat web apps and can change without notice.
 - Session files hold a long-lived token; treat `~/.config/fastworks` like an SSH key directory. Never commit it.
 - `go.work` is intentionally ignored: this is a single module, so a workspace file is local dev config only.
+- Commit messages follow Conventional Commits; the release tag is derived from them.
 - Order payloads are returned as raw JSON because the shape is undocumented; the account used for development had no active orders to model against.
