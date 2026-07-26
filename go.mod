@@ -2,6 +2,9 @@ module github.com/igun997/fastworks-mcp
 
 go 1.23.0
 
-require github.com/igun997/cdp-logs v0.0.0
+require (
+	github.com/gorilla/websocket v1.5.3
+	golang.org/x/term v0.27.0
+)
 
-replace github.com/igun997/cdp-logs => ../cdp-logs
+require golang.org/x/sys v0.28.0 // indirect
