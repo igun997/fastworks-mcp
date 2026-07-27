@@ -10,6 +10,8 @@ import (
 
 	"github.com/igun997/fastworks-mcp/internal/chat"
 	"github.com/igun997/fastworks-mcp/internal/fastwork"
+	"github.com/igun997/fastworks-mcp/internal/jobboard"
+	"github.com/igun997/fastworks-mcp/internal/rewards"
 	"github.com/igun997/fastworks-mcp/internal/session"
 )
 
@@ -35,6 +37,8 @@ type Server struct {
 	client    *fastwork.Client
 	chat      *chat.Client
 	bff       *chat.BFF
+	jobboard  *jobboard.Client
+	rewards   *rewards.Client
 	socket    *chat.Socket
 	store     *session.Store
 	logf      func(format string, args ...any)
@@ -65,6 +69,18 @@ func New(r io.Reader, w io.Writer, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	jobboardCfg := jobboard.DefaultConfig()
+	jobboardCfg.UserAgent = client.Config().UserAgent
+	jobboardClient, err := jobboard.New(jobboardCfg, client)
+	if err != nil {
+		return nil, err
+	}
+	rewardsCfg := rewards.DefaultConfig()
+	rewardsCfg.UserAgent = client.Config().UserAgent
+	rewardsClient, err := rewards.New(rewardsCfg, client)
+	if err != nil {
+		return nil, err
+	}
 	logf := opts.Logf
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -80,6 +96,8 @@ func New(r io.Reader, w io.Writer, opts Options) (*Server, error) {
 		client:    client,
 		chat:      chatClient,
 		bff:       bff,
+		jobboard:  jobboardClient,
+		rewards:   rewardsClient,
 		store:     store,
 		logf:      logf,
 	}

@@ -3,7 +3,7 @@
 [![CI](https://github.com/igun997/fastworks-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/igun997/fastworks-mcp/actions/workflows/ci.yml)
 [![Release](https://github.com/igun997/fastworks-mcp/actions/workflows/autotag.yml/badge.svg)](https://github.com/igun997/fastworks-mcp/releases/latest)
 
-Go CLI and MCP server for Fastwork freelancers. Log in once, keep the session on disk, then manage orders, services, chat, withdrawals, stats, and online presence from a terminal or from an AI agent.
+Go CLI and MCP server for Fastwork freelancers. Log in once, keep the session on disk, then manage orders, services, chat, jobboard bids, rewards, withdrawals, stats, and online presence from a terminal or from an AI agent.
 
 Two binaries:
 
@@ -59,7 +59,7 @@ bin/fastworks presence                           # daily online check-in
 Then point an AI agent at the same session:
 
 ```bash
-bin/fastworks-mcp        # stdio MCP server, 44 tools
+bin/fastworks-mcp        # stdio MCP server, 59 tools
 ```
 
 ## Log in
@@ -120,6 +120,20 @@ fastworks order review --order ORDER_ID --rating 5 --comment "Brief jelas"
 fastworks withdrawals --balance
 fastworks withdrawals --month 7 --year 2026
 fastworks withdrawals --detail WITHDRAWAL_ID
+
+fastworks jobboard quota                     # bids used / allowed
+fastworks jobboard jobs --search website --open
+fastworks jobboard job --id JOB_ID
+fastworks jobboard bid --job JOB_ID --product SERVICE_ID \
+  --description-file pitch.txt --budget 4000000 --days 21 --brief-url https://example.com
+fastworks jobboard my-bids
+fastworks jobboard withdraw --offer BID_ID --yes
+
+fastworks rewards points
+fastworks rewards missions --open
+fastworks rewards claim                      # claims every open mission
+fastworks rewards catalog --affordable
+fastworks rewards redeem --reward REWARD_ID --yes
 
 fastworks stats                              # rating, response time, check-ins
 fastworks stats --monthly                    # income series
@@ -269,6 +283,8 @@ Tools:
 | Proposals | `fastwork_quotation_schema`, `fastwork_quotation_create`, `fastwork_quotation_cancel`, `fastwork_quotation_templates` |
 | Money | `fastwork_wallet`, `fastwork_withdrawals_list`, `fastwork_withdrawal_details` |
 | Stats | `fastwork_seller_stats`, `fastwork_income_monthly`, `fastwork_product_performance`, `fastwork_service_stats` |
+| Jobboard | `fastwork_jobboard_jobs`, `fastwork_jobboard_job`, `fastwork_jobboard_job_offers`, `fastwork_jobboard_quota`, `fastwork_jobboard_tags`, `fastwork_jobboard_bid_schema`, `fastwork_jobboard_bid`, `fastwork_jobboard_my_bids`, `fastwork_jobboard_bid_withdraw` |
+| Rewards | `fastwork_rewards_points`, `fastwork_rewards_missions`, `fastwork_rewards_claim`, `fastwork_rewards_history`, `fastwork_rewards_catalog`, `fastwork_rewards_redeem` |
 | Presence | `fastwork_presence_ping` |
 | Anything else | `fastwork_api_call` |
 
@@ -302,6 +318,10 @@ These write to the live Fastwork account. The CLI asks for an explicit flag and 
 | `service visible --show=false` | hides the service from search | reversible |
 | `service delete` / `fastwork_service_delete` | permanently removes the service | `--yes` flag / `confirm: true` |
 | `service update` on a live service | lands as a pending revision on the listing | none |
+| `jobboard bid` / `fastwork_jobboard_bid` | sends a real proposal to the job owner and uses one bid from the quota | `--dry-run` / `dry_run` previews the payload |
+| `jobboard withdraw` / `fastwork_jobboard_bid_withdraw` | deletes your bid, the owner loses the proposal | `--yes` / `confirm: true` |
+| `rewards claim` / `fastwork_rewards_claim` | claims mission points; unmet missions fail harmlessly | none |
+| `rewards redeem` / `fastwork_rewards_redeem` | spends points, no refunds | `--yes` / `confirm: true` |
 | `presence` | records the daily online check-in | none |
 
 ## Environment
@@ -312,7 +332,9 @@ These write to the live Fastwork account. The CLI asks for an explicit flag and 
 | `FASTWORKS_PROFILE` | default profile name |
 | `FASTWORKS_SESSION_DIR` | session directory (default `~/.config/fastworks`) |
 | `FASTWORK_API_BASE`, `FASTWORK_SELLER_BASE`, `FASTWORK_AUTH_BASE` | endpoint overrides |
-| `FASTWORK_CHAT_API_BASE`, `FASTWORK_CHAT_SOCKET_BASE` | chat endpoint overrides |
+| `FASTWORK_CHAT_API_BASE`, `FASTWORK_CHAT_SOCKET_BASE`, `FASTWORK_CHAT_BFF_BASE` | chat endpoint overrides |
+| `FASTWORK_JOBBOARD_API_BASE`, `FASTWORK_JOBBOARD_ORIGIN` | jobboard endpoint overrides |
+| `FASTWORK_REWARDS_API_BASE`, `FASTWORK_REWARDS_ORIGIN` | rewards endpoint overrides |
 | `FASTWORK_CLIENT_ID`, `FASTWORK_CALLBACK_URL` | OAuth-style client settings |
 | `FASTWORK_USER_AGENT`, `FASTWORK_LANGUAGE`, `FASTWORK_LOCALE` | request identity |
 | `FASTWORK_TIMEOUT` | HTTP timeout, e.g. `45s` |
@@ -352,6 +374,8 @@ cmd/fastworks/          CLI entry point
 cmd/fastworks-mcp/      MCP stdio server entry point
 internal/fastwork/      REST + GraphQL client, auth, orders, products, seller data
 internal/chat/          chat REST client and Phoenix socket
+internal/jobboard/      jobboard browsing and bidding
+internal/rewards/       points, missions, redemption catalog
 internal/session/       session store, persistent cookie jar, JWT decoding
 internal/cliapp/        CLI commands
 internal/mcpserver/     JSON-RPC/MCP plumbing and tool definitions
@@ -363,6 +387,7 @@ docs/                   endpoint and field reference
 
 - [docs/service-fields.md](docs/service-fields.md) — every writable service field, limits, validation rules, create-to-submit order
 - [docs/chat-and-orders.md](docs/chat-and-orders.md) — chat attachments, work submission, proposals, buyer reviews
+- [docs/jobboard-and-rewards.md](docs/jobboard-and-rewards.md) — jobboard browsing and bidding, rewards points and missions
 - [docs/fastwork-endpoints.md](docs/fastwork-endpoints.md) — full observed endpoint catalog per host
 
 ## Notes and limits

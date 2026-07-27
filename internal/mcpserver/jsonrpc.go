@@ -202,5 +202,10 @@ Proposals: fastwork_quotation_schema first, then fastwork_quotation_create (fast
 Buyer-side actions such as accepting a quotation or approving work cannot be done from a seller session.
 Money: fastwork_wallet, fastwork_withdrawals_list, fastwork_withdrawal_details.
 Performance: fastwork_seller_stats, fastwork_income_monthly, fastwork_product_performance, fastwork_service_stats.
+Jobboard: fastwork_jobboard_jobs (open_only=true hides jobs already bid on), fastwork_jobboard_job for the brief,
+fastwork_jobboard_job_offers to see competing bids, fastwork_jobboard_quota before bidding, then
+fastwork_jobboard_bid_schema and fastwork_jobboard_bid. Track with fastwork_jobboard_my_bids.
+Rewards: fastwork_rewards_points, fastwork_rewards_missions, fastwork_rewards_claim (no mission_id claims everything
+claimable), fastwork_rewards_catalog and fastwork_rewards_redeem to spend points.
 Presence: fastwork_presence_ping records the daily online check-in.
 Anything not covered: fastwork_api_call with an explicit method, base, and path.`

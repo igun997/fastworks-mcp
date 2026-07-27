@@ -13,6 +13,7 @@ import (
 
 	"github.com/igun997/fastworks-mcp/internal/chat"
 	"github.com/igun997/fastworks-mcp/internal/fastwork"
+	"github.com/igun997/fastworks-mcp/internal/jobboard"
 )
 
 type toolHandler func(ctx context.Context, s *Server, args map[string]any) (any, error)
@@ -875,6 +876,298 @@ func tools() []tool {
 					}
 				}
 				return map[string]any{"notifications": items, "count": len(items)}, nil
+			},
+		},
+		{
+			Name:        "fastwork_jobboard_jobs",
+			Description: "Browse jobboard postings, newest first. Set open_only to hide jobs you already bid on or posted yourself.",
+			Schema: obj(map[string]any{
+				"page":      num("page number, default 1"),
+				"limit":     num("jobs per page, default 20"),
+				"tag_id":    str("category id from fastwork_jobboard_tags"),
+				"search":    str("keyword matched locally against title and description"),
+				"kind":      str("standard (default) or enterprise"),
+				"open_only": flag("hide jobs already bid on or owned"),
+			}),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				list, err := s.jobboard.ListJobs(ctx, jobboard.ListJobsOptions{
+					Page:     argInt(args, "page", 1),
+					PageSize: argInt(args, "limit", 20),
+					TagID:    argString(args, "tag_id"),
+					Search:   argString(args, "search"),
+					Kind:     argString(args, "kind"),
+				})
+				if err != nil {
+					return nil, err
+				}
+				jobs := list.Data
+				if argBool(args, "open_only") {
+					filtered := jobs[:0:0]
+					for _, job := range jobs {
+						if !job.AlreadyOffered && !job.IsOwner {
+							filtered = append(filtered, job)
+						}
+					}
+					jobs = filtered
+				}
+				return map[string]any{"jobs": jobs, "meta": list.Meta}, nil
+			},
+		},
+		{
+			Name:        "fastwork_jobboard_job",
+			Description: "Full detail of one jobboard posting, including the brief and owner profile.",
+			Schema:      obj(map[string]any{"job_id": str("job id")}, "job_id"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				data, err := s.jobboard.Job(ctx, argString(args, "job_id"))
+				return rawOrNull(data), err
+			},
+		},
+		{
+			Name:        "fastwork_jobboard_job_offers",
+			Description: "Bids already placed on a job, useful for pricing against the competition.",
+			Schema:      obj(map[string]any{"job_id": str("job id")}, "job_id"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				data, err := s.jobboard.JobOffers(ctx, argString(args, "job_id"))
+				return rawOrNull(data), err
+			},
+		},
+		{
+			Name:        "fastwork_jobboard_quota",
+			Description: "Remaining jobboard bid and job-post allowance.",
+			Schema:      obj(map[string]any{}),
+			Handler: func(ctx context.Context, s *Server, _ map[string]any) (any, error) {
+				return s.jobboard.Quota(ctx)
+			},
+		},
+		{
+			Name:        "fastwork_jobboard_tags",
+			Description: "Jobboard categories with their ids, for filtering job lists.",
+			Schema:      obj(map[string]any{}),
+			Handler: func(ctx context.Context, s *Server, _ map[string]any) (any, error) {
+				return s.jobboard.Tags(ctx)
+			},
+		},
+		{
+			Name: "fastwork_jobboard_bid_schema",
+			Description: "Exact bid payload fields, limits, and the browse-to-bid workflow for the jobboard. " +
+				"Call before fastwork_jobboard_bid.",
+			Schema:      obj(map[string]any{}),
+			SkipSession: true,
+			Handler: func(_ context.Context, _ *Server, _ map[string]any) (any, error) {
+				return jobboard.BidSchema(), nil
+			},
+		},
+		{
+			Name: "fastwork_jobboard_bid",
+			Description: "Place a bid on a jobboard posting. The job owner sees it immediately and it uses one bid " +
+				"from the quota. description must be 100 to 2000 characters, and either brief_url or files is required.",
+			Schema: obj(map[string]any{
+				"job_id":       str("job id"),
+				"product_id":   str("your service id to attach"),
+				"description":  str("pitch text, 100 to 2000 characters"),
+				"budget":       num("your price in IDR"),
+				"working_days": num("delivery time in days"),
+				"brief_url":    str("portfolio or proposal link"),
+				"files": map[string]any{
+					"type":        "array",
+					"description": "attachments to upload, each {file_path or content_base64, file_name}",
+					"items":       map[string]any{"type": "object"},
+				},
+				"dry_run": flag("validate and return the payload without sending"),
+			}, "job_id", "description"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				jobID := argString(args, "job_id")
+				offer := jobboard.Offer{
+					ProductID:   argString(args, "product_id"),
+					Description: argString(args, "description"),
+					Budget:      float64(argInt(args, "budget", 0)),
+					WorkingDays: argInt(args, "working_days", 0),
+					BriefURL:    argString(args, "brief_url"),
+				}
+				dryRun := argBool(args, "dry_run")
+
+				rawFiles, _ := args["files"].([]any)
+				for _, item := range rawFiles {
+					entry, ok := item.(map[string]any)
+					if !ok {
+						return nil, fmt.Errorf("files entries must be objects with file_path or content_base64")
+					}
+					payload, fileName, err := readToolFile(entry)
+					if err != nil {
+						return nil, err
+					}
+					if dryRun {
+						offer.BriefFiles = append(offer.BriefFiles, jobboard.BriefFile{URL: "<upload of " + fileName + ">"})
+						continue
+					}
+					brief, err := s.jobboard.UploadBrief(ctx, jobID, fileName, chat.ContentTypeFor(fileName), payload)
+					if err != nil {
+						return nil, err
+					}
+					offer.BriefFiles = append(offer.BriefFiles, *brief)
+				}
+
+				if err := offer.Validate(); err != nil {
+					return nil, err
+				}
+				if dryRun {
+					return map[string]any{"job_id": jobID, "job_freelance_offer": offer, "dry_run": true}, nil
+				}
+				data, err := s.jobboard.CreateOffer(ctx, jobID, offer)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"job_id": jobID, "sent": true, "response": decodeBody(data)}, nil
+			},
+		},
+		{
+			Name:        "fastwork_jobboard_my_bids",
+			Description: "Bids this account placed, with their status.",
+			Schema: obj(map[string]any{
+				"page":  num("page number, default 1"),
+				"limit": num("bids per page, default 20"),
+			}),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				data, meta, err := s.jobboard.MyOffers(ctx, argInt(args, "page", 1), argInt(args, "limit", 20))
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"bids": decodeBody(data), "meta": meta}, nil
+			},
+		},
+		{
+			Name: "fastwork_jobboard_bid_withdraw",
+			Description: "Delete one of your bids. The job owner loses the proposal and it cannot be restored, " +
+				"so confirm must be true.",
+			Schema: obj(map[string]any{
+				"offer_id": str("bid id from fastwork_jobboard_my_bids"),
+				"confirm":  flag("must be true to proceed"),
+			}, "offer_id", "confirm"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				if !argBool(args, "confirm") {
+					return nil, fmt.Errorf("refusing to withdraw: set confirm=true only after the user approves deleting this bid")
+				}
+				offerID := argString(args, "offer_id")
+				if err := s.jobboard.DeleteOffer(ctx, offerID); err != nil {
+					return nil, err
+				}
+				return map[string]any{"offer_id": offerID, "withdrawn": true}, nil
+			},
+		},
+		{
+			Name:        "fastwork_rewards_points",
+			Description: "Fastwork Rewards point balance, cash value, and points expiring soon.",
+			Schema:      obj(map[string]any{}),
+			Handler: func(ctx context.Context, s *Server, _ map[string]any) (any, error) {
+				return s.rewards.Points(ctx)
+			},
+		},
+		{
+			Name:        "fastwork_rewards_missions",
+			Description: "Point-earning missions with their claim state. Set open_only for the ones still claimable.",
+			Schema:      obj(map[string]any{"open_only": flag("only unclaimed active missions")}),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				missions, err := s.rewards.Missions(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if argBool(args, "open_only") {
+					filtered := missions[:0:0]
+					for _, mission := range missions {
+						if mission.Active && !mission.Claimed() {
+							filtered = append(filtered, mission)
+						}
+					}
+					missions = filtered
+				}
+				return missions, nil
+			},
+		},
+		{
+			Name: "fastwork_rewards_claim",
+			Description: "Claim mission points. With mission_id it claims one mission; without it every open mission " +
+				"is attempted and the per-mission outcome is reported.",
+			Schema: obj(map[string]any{"mission_id": str("mission id; omit to claim everything claimable")}),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				if missionID := argString(args, "mission_id"); missionID != "" {
+					data, err := s.rewards.ClaimMission(ctx, missionID)
+					if err != nil {
+						return nil, err
+					}
+					return map[string]any{"mission_id": missionID, "claimed": true, "result": decodeBody(data)}, nil
+				}
+				results, err := s.rewards.ClaimAll(ctx)
+				if err != nil {
+					return nil, err
+				}
+				claimed := 0
+				for _, result := range results {
+					if result.Claimed {
+						claimed++
+					}
+				}
+				return map[string]any{"claimed_count": claimed, "results": results}, nil
+			},
+		},
+		{
+			Name:        "fastwork_rewards_history",
+			Description: "Point transactions. Earnings by default, redemptions with burn=true.",
+			Schema: obj(map[string]any{
+				"page":  num("page number, default 1"),
+				"limit": num("entries per page, default 20"),
+				"burn":  flag("show redemptions instead of earnings"),
+			}),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				page, limit := argInt(args, "page", 1), argInt(args, "limit", 20)
+				if argBool(args, "burn") {
+					return s.rewards.BurnHistory(ctx, page, limit)
+				}
+				return s.rewards.EarnHistory(ctx, page, limit)
+			},
+		},
+		{
+			Name:        "fastwork_rewards_catalog",
+			Description: "Rewards that points can be redeemed for. Set affordable to keep only what the balance covers.",
+			Schema:      obj(map[string]any{"affordable": flag("only rewards within the current balance")}),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				catalog, err := s.rewards.Rewards(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if !argBool(args, "affordable") {
+					return catalog, nil
+				}
+				points, err := s.rewards.Points(ctx)
+				if err != nil {
+					return nil, err
+				}
+				filtered := catalog[:0:0]
+				for _, reward := range catalog {
+					if reward.Points <= points.Points {
+						filtered = append(filtered, reward)
+					}
+				}
+				return map[string]any{"balance": points.Points, "rewards": filtered}, nil
+			},
+		},
+		{
+			Name: "fastwork_rewards_redeem",
+			Description: "Spend points on a catalog reward. Points are deducted immediately and cannot be refunded, " +
+				"so confirm must be true.",
+			Schema: obj(map[string]any{
+				"reward_id": str("reward id from fastwork_rewards_catalog"),
+				"confirm":   flag("must be true to proceed"),
+			}, "reward_id", "confirm"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				if !argBool(args, "confirm") {
+					return nil, fmt.Errorf("refusing to redeem: set confirm=true only after the user approves spending points")
+				}
+				rewardID := argString(args, "reward_id")
+				data, err := s.rewards.Redeem(ctx, rewardID)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"reward_id": rewardID, "redeemed": true, "result": decodeBody(data)}, nil
 			},
 		},
 		{

@@ -122,6 +122,16 @@ Chat web app backend on `chat.fastwork.id/api` (cookie auth plus a same-origin `
 
 Buyer-side operations exist on the same host (`v1/orders.approve`, `order/order.rejectWork`, `order/order.acceptQuotation`) but a seller session cannot use them. Payload details: [chat-and-orders.md](chat-and-orders.md).
 
+## Jobboard and rewards
+
+Separate hosts with their own auth. Full reference: [jobboard-and-rewards.md](jobboard-and-rewards.md).
+
+| Host | Auth | Key paths |
+| --- | --- | --- |
+| `jobboard-api.fastwork.id/api` | bearer + jobboard `Origin` | `jobs`, `jobs/{id}`, `jobs/{id}/offers` (GET and POST), `me`, `me/job-freelance-offers`, `me/jobs`, `tags`, `job-freelance-offers/{id}` (DELETE) |
+| `api.fastwork.id` | bearer | `upload/v2/jobboard/brief?file_name=…&job_id=…` (raw bytes) |
+| `rewards.fastwork.id/api` | cookie + rewards `Origin` | `points.getByUser`, `points.enroll`, `points.listEarnHistory`, `points.listBurnHistory`, `missions.list`, `missions.challenge`, `rewards.list`, `rewards.redeem`, `user.online` |
+
 ## Error shapes
 
 ```json
@@ -130,4 +140,8 @@ Buyer-side operations exist on the same host (`v1/orders.approve`, `order/order.
 {"errors":[{"message":"..."}],"data":null}
 ```
 
-A 401 from `api.fastwork.id` means the token was rejected; re-run the login chain.
+```json
+{"ok":false,"error":{"code":"MISSIONS_CONDITION_NOT_MET","detail":"…"}}
+```
+
+A 401 from `api.fastwork.id` means the token was rejected; re-run the login chain. Rewards returns HTTP 200 with `ok: false` for business errors, and the jobboard returns `{"errors":{"detail":…}}`.
