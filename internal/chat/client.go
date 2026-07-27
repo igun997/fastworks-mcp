@@ -20,6 +20,8 @@ const (
 	DefaultAPIBase    = "https://chat-api.fastwork.id/api"
 	DefaultSocketBase = "wss://chat-api.fastwork.id/socket"
 	DefaultReferer    = "https://chat.fastwork.id/"
+	// AccessTokenCookie is the cookie the chat web app backend authenticates with.
+	AccessTokenCookie = "accessToken"
 )
 
 // TokenSource supplies the current bearer token and user id.

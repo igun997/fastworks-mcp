@@ -466,6 +466,337 @@ func tools() []tool {
 			},
 		},
 		{
+			Name: "fastwork_chat_send_image",
+			Description: "Upload an image and post it to a chat room. Provide file_path or content_base64. " +
+				"Optional caption is sent as a follow-up text message. Visible to the buyer immediately.",
+			Schema: obj(map[string]any{
+				"room_id":        str("room id"),
+				"file_path":      str("local image path"),
+				"content_base64": str("base64 image content, alternative to file_path"),
+				"file_name":      str("file name shown in chat, required with content_base64"),
+				"caption":        str("optional text sent after the image"),
+			}, "room_id"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				socket := s.socketRef()
+				if socket == nil {
+					return nil, fmt.Errorf("realtime socket is not running; start the server with --realtime")
+				}
+				roomID := argString(args, "room_id")
+				payload, fileName, err := readToolFile(args)
+				if err != nil {
+					return nil, err
+				}
+				upload, err := s.bff.UploadImage(ctx, roomID, fileName, "", payload)
+				if err != nil {
+					return nil, err
+				}
+				reply, err := socket.SendImage(ctx, roomID, upload, fileName, "")
+				if err != nil {
+					return nil, err
+				}
+				result := map[string]any{"sent": true, "file_name": fileName, "url": upload.ImageObjectKey, "reply": decodeBody(reply)}
+				if caption := argString(args, "caption"); caption != "" {
+					if _, err := socket.SendMessage(ctx, chat.SendMessageInput{RoomID: roomID, Message: caption}); err != nil {
+						return result, err
+					}
+					result["caption_sent"] = true
+				}
+				return result, nil
+			},
+		},
+		{
+			Name: "fastwork_chat_send_file",
+			Description: "Upload a file and post it to a chat room. Provide file_path or content_base64. " +
+				"Use this for progress documents, source archives, or invoices shared in chat.",
+			Schema: obj(map[string]any{
+				"room_id":        str("room id"),
+				"file_path":      str("local file path"),
+				"content_base64": str("base64 file content, alternative to file_path"),
+				"file_name":      str("file name shown in chat, required with content_base64"),
+				"content_type":   str("override the content type"),
+				"caption":        str("optional text sent after the file"),
+			}, "room_id"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				socket := s.socketRef()
+				if socket == nil {
+					return nil, fmt.Errorf("realtime socket is not running; start the server with --realtime")
+				}
+				roomID := argString(args, "room_id")
+				payload, fileName, err := readToolFile(args)
+				if err != nil {
+					return nil, err
+				}
+				contentType := argString(args, "content_type")
+				if contentType == "" {
+					contentType = chat.ContentTypeFor(fileName)
+				}
+				upload, err := s.bff.UploadFile(ctx, roomID, fileName, contentType, payload)
+				if err != nil {
+					return nil, err
+				}
+				reply, err := socket.SendFile(ctx, roomID, upload, fileName, contentType, len(payload))
+				if err != nil {
+					return nil, err
+				}
+				result := map[string]any{"sent": true, "file_name": fileName, "url": upload.FileObjectKey, "reply": decodeBody(reply)}
+				if caption := argString(args, "caption"); caption != "" {
+					if _, err := socket.SendMessage(ctx, chat.SendMessageInput{RoomID: roomID, Message: caption}); err != nil {
+						return result, err
+					}
+					result["caption_sent"] = true
+				}
+				return result, nil
+			},
+		},
+		{
+			Name:        "fastwork_chat_media_list",
+			Description: "List images (default) or files shared in a chat room.",
+			Schema: obj(map[string]any{
+				"room_id": str("room id"),
+				"limit":   num("maximum items, default 20"),
+				"files":   flag("list files instead of images"),
+			}, "room_id"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				roomID := argString(args, "room_id")
+				limit := argInt(args, "limit", 20)
+				if argBool(args, "files") {
+					data, err := s.bff.RoomFiles(ctx, roomID, limit)
+					return rawOrNull(data), err
+				}
+				data, err := s.bff.RoomMedia(ctx, roomID, limit)
+				return rawOrNull(data), err
+			},
+		},
+		{
+			Name:        "fastwork_order_get",
+			Description: "Chat view of one order: status, buyer, quotation, payment, deliverables. Accepts order_id or order_code.",
+			Schema: obj(map[string]any{
+				"order_id":   str("order id"),
+				"order_code": str("display order code, e.g. SOD105EI"),
+			}),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				data, err := s.bff.Order(ctx, chat.OrderRef{
+					OrderID:   argString(args, "order_id"),
+					OrderCode: argString(args, "order_code"),
+				})
+				return rawOrNull(data), err
+			},
+		},
+		{
+			Name:        "fastwork_order_list",
+			Description: "List orders. Pass buyer_user_id for the orders shared with one buyer, or filters for the general list.",
+			Schema: obj(map[string]any{
+				"buyer_user_id": str("counterparty user id"),
+				"filters":       map[string]any{"type": "object", "description": "filters for orders.list"},
+			}),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				if buyer := argString(args, "buyer_user_id"); buyer != "" {
+					data, err := s.bff.OrdersForCounterparty(ctx, buyer)
+					return rawOrNull(data), err
+				}
+				filters, _ := args["filters"].(map[string]any)
+				data, err := s.bff.Orders(ctx, filters)
+				return rawOrNull(data), err
+			},
+		},
+		{
+			Name:        "fastwork_order_works",
+			Description: "List work already submitted for an order, newest first.",
+			Schema:      obj(map[string]any{"order_id": str("order id")}, "order_id"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				data, err := s.bff.SubmittedWorks(ctx, argString(args, "order_id"))
+				return rawOrNull(data), err
+			},
+		},
+		{
+			Name: "fastwork_order_submit_work",
+			Description: "Send progress or final deliverables to the buyer for approval. links are shared as URLs; " +
+				"files are uploaded first and need room_id. The buyer is notified immediately.",
+			Schema: obj(map[string]any{
+				"order_code": str("display order code, e.g. SOD105EI"),
+				"room_id":    str("chat room id, required when sending files"),
+				"links":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "URLs to attach"},
+				"files": map[string]any{
+					"type":        "array",
+					"description": "files to upload, each {file_path or content_base64, file_name}",
+					"items":       map[string]any{"type": "object"},
+				},
+			}, "order_code"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				orderCode := argString(args, "order_code")
+				roomID := argString(args, "room_id")
+
+				files := make([]chat.WorkFile, 0)
+				for _, link := range argStrings(args, "links") {
+					if link = strings.TrimSpace(link); link != "" {
+						files = append(files, chat.WorkFile{URL: link})
+					}
+				}
+				rawFiles, _ := args["files"].([]any)
+				if len(rawFiles) > 0 && roomID == "" {
+					return nil, fmt.Errorf("room_id is required when attaching files")
+				}
+				for _, item := range rawFiles {
+					entry, ok := item.(map[string]any)
+					if !ok {
+						return nil, fmt.Errorf("files entries must be objects with file_path or content_base64")
+					}
+					payload, fileName, err := readToolFile(entry)
+					if err != nil {
+						return nil, err
+					}
+					contentType := argString(entry, "content_type")
+					if contentType == "" {
+						contentType = chat.ContentTypeFor(fileName)
+					}
+					upload, err := s.bff.UploadFile(ctx, roomID, fileName, contentType, payload)
+					if err != nil {
+						return nil, err
+					}
+					files = append(files, chat.WorkFile{
+						URL:      upload.FileObjectKey,
+						FileName: fileName,
+						FileType: contentType,
+						Size:     len(payload),
+					})
+				}
+				if len(files) == 0 {
+					return nil, fmt.Errorf("provide at least one link or file")
+				}
+
+				data, err := s.bff.SubmitWork(ctx, orderCode, files)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"order_code": orderCode, "submitted": len(files), "response": decodeBody(data)}, nil
+			},
+		},
+		{
+			Name: "fastwork_quotation_create",
+			Description: "Send a proposal (quotation) to a buyer. Use fastwork_quotation_schema for the payload shape. " +
+				"Pass order_id for an existing inquiry, or product_id plus buyer_user_id to open one first.",
+			Schema: obj(map[string]any{
+				"order_id":      str("existing order/inquiry id"),
+				"product_id":    str("service id, used with buyer_user_id to open an inquiry"),
+				"buyer_user_id": str("buyer user id, used with product_id"),
+				"payload":       map[string]any{"type": "object", "description": "quotation payload"},
+			}, "payload"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				rawPayload, ok := args["payload"].(map[string]any)
+				if !ok {
+					return nil, fmt.Errorf("payload must be an object; call fastwork_quotation_schema for the shape")
+				}
+				encoded, err := json.Marshal(rawPayload)
+				if err != nil {
+					return nil, fmt.Errorf("encode payload: %w", err)
+				}
+				var payload chat.QuotationPayload
+				if err := json.Unmarshal(encoded, &payload); err != nil {
+					return nil, fmt.Errorf("decode payload: %w", err)
+				}
+
+				orderID := argString(args, "order_id")
+				if orderID == "" {
+					productID := argString(args, "product_id")
+					buyerID := argString(args, "buyer_user_id")
+					if productID == "" || buyerID == "" {
+						return nil, fmt.Errorf("provide order_id, or product_id with buyer_user_id")
+					}
+					inquiry, err := s.bff.CreateInquiry(ctx, productID, buyerID, "")
+					if err != nil {
+						return nil, err
+					}
+					var created struct {
+						ID string `json:"id"`
+					}
+					if err := json.Unmarshal(inquiry, &created); err != nil || created.ID == "" {
+						return decodeBody(inquiry), fmt.Errorf("inquiry response had no order id")
+					}
+					orderID = created.ID
+				}
+
+				data, err := s.bff.CreateQuotation(ctx, orderID, payload)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"order_id": orderID, "sent": true, "response": decodeBody(data)}, nil
+			},
+		},
+		{
+			Name:        "fastwork_quotation_cancel",
+			Description: "Withdraw the quotation attached to an order before the buyer pays.",
+			Schema:      obj(map[string]any{"order_id": str("order id")}, "order_id"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				orderID := argString(args, "order_id")
+				data, err := s.bff.CancelQuotation(ctx, orderID)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"order_id": orderID, "cancelled": true, "response": decodeBody(data)}, nil
+			},
+		},
+		{
+			Name:        "fastwork_quotation_templates",
+			Description: "List saved quotation templates to reuse as proposal starting points.",
+			Schema:      obj(map[string]any{}),
+			Handler: func(ctx context.Context, s *Server, _ map[string]any) (any, error) {
+				data, err := s.bff.QuotationTemplates(ctx)
+				return rawOrNull(data), err
+			},
+		},
+		{
+			Name: "fastwork_quotation_schema",
+			Description: "Exact proposal (quotation) payload fields, the order flow around it, and what happens after " +
+				"the buyer accepts. Call before fastwork_quotation_create.",
+			Schema:      obj(map[string]any{}),
+			SkipSession: true,
+			Handler: func(_ context.Context, _ *Server, _ map[string]any) (any, error) {
+				return chat.QuotationSchema(), nil
+			},
+		},
+		{
+			Name:        "fastwork_order_milestones",
+			Description: "Milestone quotations of a staged order (master_order_id), or one milestone detail (order_id).",
+			Schema: obj(map[string]any{
+				"master_order_id": str("master order id"),
+				"order_id":        str("milestone order id"),
+			}),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				if orderID := argString(args, "order_id"); orderID != "" {
+					data, err := s.bff.MilestoneDetail(ctx, orderID)
+					return rawOrNull(data), err
+				}
+				data, err := s.bff.MilestoneQuotations(ctx, argString(args, "master_order_id"))
+				return rawOrNull(data), err
+			},
+		},
+		{
+			Name:        "fastwork_order_review_buyer",
+			Description: "Submit the seller's review of a buyer after an order completes.",
+			Schema: obj(map[string]any{
+				"order_id":    str("order id"),
+				"rating":      num("1 to 5"),
+				"comment":     str("review comment"),
+				"nps_score":   num("0 to 10"),
+				"nps_comment": str("comment for the NPS answer"),
+			}, "order_id", "rating"),
+			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
+				orderID := argString(args, "order_id")
+				review := chat.BuyerReview{Rating: argInt(args, "rating", 0), NPSScore: argInt(args, "nps_score", 0)}
+				if comment := argString(args, "comment"); comment != "" {
+					review.Description = &comment
+				}
+				if npsComment := argString(args, "nps_comment"); npsComment != "" {
+					review.NPSComment = &npsComment
+				}
+				data, err := s.bff.ReviewBuyer(ctx, orderID, review)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"order_id": orderID, "submitted": true, "response": decodeBody(data)}, nil
+			},
+		},
+		{
 			Name:        "fastwork_chat_unread",
 			Description: "Total unread chat message count across all rooms.",
 			Schema:      obj(map[string]any{}),
@@ -560,11 +891,11 @@ func tools() []tool {
 		{
 			Name: "fastwork_api_call",
 			Description: "Escape hatch for endpoints without a dedicated tool. base is api (api.fastwork.id), " +
-				"seller (seller.fastwork.id), or chat (chat-api.fastwork.id/api).",
+				"seller (seller.fastwork.id), chat (chat-api.fastwork.id/api), or chatbff (chat.fastwork.id/api).",
 			Schema: obj(map[string]any{
 				"method": str("HTTP method, default POST"),
 				"path":   str("path such as /api/v4/product.getMyServices"),
-				"base":   str("api, seller, or chat; default api"),
+				"base":   str("api, seller, chat, or chatbff (chat.fastwork.id/api); default api"),
 				"body":   map[string]any{"type": "object", "description": "JSON request body"},
 			}, "path"),
 			Handler: func(ctx context.Context, s *Server, args map[string]any) (any, error) {
@@ -582,6 +913,15 @@ func tools() []tool {
 				case "chat":
 					base = strings.TrimSuffix(s.chat.Config().APIBase, "/api")
 					path = "/api/" + strings.TrimPrefix(path, "/")
+				case "chatbff":
+					// The chat web app backend authenticates with a cookie, so route
+					// it through the BFF client instead of the bearer client.
+					var out json.RawMessage
+					body, _ := args["body"].(map[string]any)
+					if err := s.bff.Call(ctx, strings.TrimPrefix(path, "/"), body, &out); err != nil {
+						return map[string]any{"error": err.Error()}, nil
+					}
+					return map[string]any{"status": 200, "body": decodeBody(out)}, nil
 				default:
 					return nil, fmt.Errorf("unknown base %q: use api, seller, or chat", argString(args, "base"))
 				}
@@ -732,4 +1072,32 @@ func argStrings(args map[string]any, key string) []string {
 		}
 	}
 	return out
+}
+
+// readToolFile resolves a file argument given as file_path or content_base64.
+func readToolFile(args map[string]any) ([]byte, string, error) {
+	fileName := argString(args, "file_name")
+	switch {
+	case argString(args, "file_path") != "":
+		path := argString(args, "file_path")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, "", fmt.Errorf("read %s: %w", path, err)
+		}
+		if fileName == "" {
+			fileName = filepath.Base(path)
+		}
+		return data, fileName, nil
+	case argString(args, "content_base64") != "":
+		data, err := base64.StdEncoding.DecodeString(argString(args, "content_base64"))
+		if err != nil {
+			return nil, "", fmt.Errorf("decode content_base64: %w", err)
+		}
+		if fileName == "" {
+			return nil, "", fmt.Errorf("file_name is required with content_base64")
+		}
+		return data, fileName, nil
+	default:
+		return nil, "", fmt.Errorf("provide file_path or content_base64")
+	}
 }

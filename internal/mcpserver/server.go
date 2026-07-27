@@ -34,6 +34,7 @@ type Server struct {
 	transport *Transport
 	client    *fastwork.Client
 	chat      *chat.Client
+	bff       *chat.BFF
 	socket    *chat.Socket
 	store     *session.Store
 	logf      func(format string, args ...any)
@@ -60,6 +61,10 @@ func New(r io.Reader, w io.Writer, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	bff, err := chat.NewBFF(chatCfg, client)
+	if err != nil {
+		return nil, err
+	}
 	logf := opts.Logf
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -74,6 +79,7 @@ func New(r io.Reader, w io.Writer, opts Options) (*Server, error) {
 		transport: NewTransport(r, w),
 		client:    client,
 		chat:      chatClient,
+		bff:       bff,
 		store:     store,
 		logf:      logf,
 	}

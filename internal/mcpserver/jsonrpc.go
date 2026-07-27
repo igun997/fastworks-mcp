@@ -194,7 +194,12 @@ New service flow: fastwork_service_create_draft -> fastwork_service_upload_media
 (title, description, category_id, subcategory_id, base_price, images, packages) -> fastwork_service_submit.
 fastwork_service_delete is irreversible and needs confirm=true plus explicit user approval.
 Chat: fastwork_chat_rooms then fastwork_chat_messages, reply with fastwork_chat_send, clear badges with fastwork_chat_mark_read.
+Attachments: fastwork_chat_send_image and fastwork_chat_send_file upload and post in one call; fastwork_chat_media_list browses shared media.
 Realtime: fastwork_chat_events drains buffered socket events (new messages, order updates).
+Orders in chat: fastwork_order_get / fastwork_order_list for context, fastwork_order_works to see what was already delivered,
+fastwork_order_submit_work to send progress or final deliverables, fastwork_order_review_buyer after completion.
+Proposals: fastwork_quotation_schema first, then fastwork_quotation_create (fastwork_quotation_cancel withdraws it).
+Buyer-side actions such as accepting a quotation or approving work cannot be done from a seller session.
 Money: fastwork_wallet, fastwork_withdrawals_list, fastwork_withdrawal_details.
 Performance: fastwork_seller_stats, fastwork_income_monthly, fastwork_product_performance, fastwork_service_stats.
 Presence: fastwork_presence_ping records the daily online check-in.

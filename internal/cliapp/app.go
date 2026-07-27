@@ -41,6 +41,7 @@ func commands() []command {
 		{"session", "inspect, refresh, or clear stored sessions", runSession},
 		{"logout", "delete the stored session and cookies", runLogout},
 		{"orders", "list seller orders by status", runOrders},
+		{"order", "order detail, deliverables, quotations, buyer review", runOrder},
 		{"services", "list your published services", runServices},
 		{"service", "service CRUD: get, create, update, submit, visible, delete, upload", runService},
 		{"withdrawals", "list withdrawals, balance, and payout accounts", runWithdrawals},

@@ -38,6 +38,7 @@ func seedSession(t *testing.T, apiBase string) string {
 	t.Setenv("FASTWORK_AUTH_BASE", apiBase)
 	t.Setenv("FASTWORK_CALLBACK_URL", apiBase+"/callback?redirect=Lw%3D%3D")
 	t.Setenv("FASTWORK_CHAT_API_BASE", apiBase+"/chat/api")
+	t.Setenv("FASTWORK_CHAT_BFF_BASE", apiBase+"/chatbff/api")
 
 	store, err := session.NewStore("test")
 	if err != nil {
@@ -99,6 +100,24 @@ func fakeBackend(t *testing.T) *httptest.Server {
 	})
 	mux.HandleFunc("/api/product/draft-1/remove", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"data":{}}`))
+	})
+	// chat web app backend (BFF)
+	mux.HandleFunc("/chatbff/api/v1/orders.getForChat", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"order_code":"SOD105EI","status":9,"role":"seller"},"ok":true}`))
+	})
+	mux.HandleFunc("/chatbff/api/v1/orders.listSubmitWorks", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[],"ok":true}`))
+	})
+	mux.HandleFunc("/chatbff/api/upload/upload.chatFile", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":{"id":"f1","file_url":"https://signed","file_object_key":"chats/room-1/files/a.txt"},"ok":true}`))
+	})
+	mux.HandleFunc("/chatbff/api/v1/orders.submitWork", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{"data":{"echo":` + string(body) + `},"ok":true}`))
+	})
+	mux.HandleFunc("/chatbff/api/order/order.createQuotation", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{"data":{"echo":` + string(body) + `},"ok":true}`))
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -422,6 +441,102 @@ func TestServiceSchemaToolListsFields(t *testing.T) {
 	for _, want := range []string{"product_id", "base_price", "package_type", "images", "workflow", "limits"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("schema text missing %q: %s", want, text)
+		}
+	}
+}
+
+func TestOrderAndQuotationTools(t *testing.T) {
+	responses := exchange(t,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fastwork_order_get","arguments":{"order_code":"SOD105EI"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fastwork_order_works","arguments":{"order_id":"order-1"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fastwork_order_submit_work","arguments":{"order_code":"SOD105EI","links":["https://drive.example/progress"]}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fastwork_quotation_schema","arguments":{}}}`,
+	)
+	if got := toolText(t, responses[0]); !strings.Contains(got, "SOD105EI") {
+		t.Fatalf("order get = %s", got)
+	}
+	if got := toolText(t, responses[1]); !strings.Contains(got, "[]") {
+		t.Fatalf("order works = %s", got)
+	}
+	submitted := toolText(t, responses[2])
+	if !strings.Contains(submitted, "drive.example") || !strings.Contains(submitted, `"submitted": 1`) {
+		t.Fatalf("submit work = %s", submitted)
+	}
+	if got := toolText(t, responses[3]); !strings.Contains(got, "quotation_line") {
+		t.Fatalf("quotation schema = %s", got)
+	}
+}
+
+func TestSubmitWorkUploadsFilesAndRequiresRoom(t *testing.T) {
+	payload := base64.StdEncoding.EncodeToString([]byte("progress report"))
+	missingRoom, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "fastwork_order_submit_work",
+			"arguments": map[string]any{
+				"order_code": "SOD105EI",
+				"files":      []any{map[string]any{"content_base64": payload, "file_name": "progress.txt"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	withRoom, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{
+			"name": "fastwork_order_submit_work",
+			"arguments": map[string]any{
+				"order_code": "SOD105EI",
+				"room_id":    "room-1",
+				"files":      []any{map[string]any{"content_base64": payload, "file_name": "progress.txt"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	responses := exchange(t, string(missingRoom), string(withRoom))
+
+	first := responses[0]["result"].(map[string]any)
+	if isErr, _ := first["isError"].(bool); !isErr {
+		t.Fatalf("expected room_id error, got %v", first)
+	}
+	got := toolText(t, responses[1])
+	if !strings.Contains(got, "chats/room-1/files/a.txt") || !strings.Contains(got, "progress.txt") {
+		t.Fatalf("submit work with file = %s", got)
+	}
+}
+
+func TestQuotationCreateSendsPayload(t *testing.T) {
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{
+			"name": "fastwork_quotation_create",
+			"arguments": map[string]any{
+				"order_id": "order-1",
+				"payload": map[string]any{
+					"quotations": []any{map[string]any{
+						"description":   "Chatbot AI 1 kanal",
+						"deliverables":  "APK dan dokumentasi",
+						"delivery_time": 7,
+						"starting_date": "2026-08-01",
+						"end_date":      "2026-08-07",
+						"price":         500000,
+					}},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	responses := exchange(t, string(body))
+	got := toolText(t, responses[0])
+	for _, want := range []string{`"hiring_type": "individual"`, `"type": "SINGLE"`, "500000", `"sent": true`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("quotation create missing %q: %s", want, got)
 		}
 	}
 }

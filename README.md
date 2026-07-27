@@ -59,7 +59,7 @@ bin/fastworks presence                           # daily online check-in
 Then point an AI agent at the same session:
 
 ```bash
-bin/fastworks-mcp        # stdio MCP server, 31 tools
+bin/fastworks-mcp        # stdio MCP server, 44 tools
 ```
 
 ## Log in
@@ -102,8 +102,20 @@ fastworks service schema                     # exact writable fields, limits, wo
 fastworks chat rooms --unread
 fastworks chat messages --room ROOM_ID --limit 30
 fastworks chat send --room ROOM_ID --message "On it, sending a draft tonight"
+fastworks chat send --room ROOM_ID --image progress.png --message "Update hari ini"
+fastworks chat send --room ROOM_ID --file build.zip
+fastworks chat media --room ROOM_ID [--files]
 fastworks chat read --room ROOM_ID
 fastworks chat unread
+
+fastworks order get --code SOD105EI                  # order in chat: status, buyer, quotation
+fastworks order works --order ORDER_ID               # deliverables already sent
+fastworks order submit-work --code SOD105EI --room ROOM_ID --file build.zip --link https://drive…
+fastworks order quotation create --order ORDER_ID --file quotation.json
+fastworks order quotation cancel --order ORDER_ID
+fastworks order templates                            # saved quotation templates
+fastworks order milestones --master ORDER_ID
+fastworks order review --order ORDER_ID --rating 5 --comment "Brief jelas"
 
 fastworks withdrawals --balance
 fastworks withdrawals --month 7 --year 2026
@@ -252,7 +264,9 @@ Tools:
 | Session | `fastwork_whoami` |
 | Orders | `fastwork_orders_list`, `fastwork_notifications` |
 | Services | `fastwork_service_schema`, `fastwork_services_list`, `fastwork_service_get`, `fastwork_service_create_draft`, `fastwork_service_update`, `fastwork_service_submit`, `fastwork_service_set_visible`, `fastwork_service_delete`, `fastwork_service_auto_message`, `fastwork_service_upload_media`, `fastwork_categories_list` |
-| Chat | `fastwork_chat_rooms`, `fastwork_chat_room`, `fastwork_chat_messages`, `fastwork_chat_send`, `fastwork_chat_mark_read`, `fastwork_chat_unsend`, `fastwork_chat_unread`, `fastwork_chat_events` |
+| Chat | `fastwork_chat_rooms`, `fastwork_chat_room`, `fastwork_chat_messages`, `fastwork_chat_send`, `fastwork_chat_send_image`, `fastwork_chat_send_file`, `fastwork_chat_media_list`, `fastwork_chat_mark_read`, `fastwork_chat_unsend`, `fastwork_chat_unread`, `fastwork_chat_events` |
+| Orders in chat | `fastwork_order_get`, `fastwork_order_list`, `fastwork_order_works`, `fastwork_order_submit_work`, `fastwork_order_milestones`, `fastwork_order_review_buyer` |
+| Proposals | `fastwork_quotation_schema`, `fastwork_quotation_create`, `fastwork_quotation_cancel`, `fastwork_quotation_templates` |
 | Money | `fastwork_wallet`, `fastwork_withdrawals_list`, `fastwork_withdrawal_details` |
 | Stats | `fastwork_seller_stats`, `fastwork_income_monthly`, `fastwork_product_performance`, `fastwork_service_stats` |
 | Presence | `fastwork_presence_ping` |
@@ -260,7 +274,9 @@ Tools:
 
 Notes for agent use:
 
-- `fastwork_chat_send` and `fastwork_chat_events` need the realtime socket, which runs unless you pass `--realtime=false`.
+- `fastwork_chat_send`, `fastwork_chat_send_image`, `fastwork_chat_send_file`, and `fastwork_chat_events` need the realtime socket, which runs unless you pass `--realtime=false`.
+- Attachment tools take `file_path` or `content_base64`; uploading stores the file, and the message is posted in the same call.
+- `fastwork_quotation_schema` documents the proposal payload; read it before `fastwork_quotation_create`.
 - `fastwork_chat_events` drains a buffer of the last 500 events; pass `wait_seconds` to block until something arrives.
 - `fastwork_service_delete` refuses to run without `confirm: true`.
 - `fastwork_service_upload_media` accepts `file_path` or `content_base64`.
@@ -269,13 +285,19 @@ Notes for agent use:
 
 Chat runs on a Phoenix channel: `wss://chat-api.fastwork.id/socket/websocket?vsn=2.0.0&token=<accessToken>`, topic `user:<userId>`. Sending is a `send_message` push; the server pushes `new_message_received`, `message_updated`, `room_updated`, `read_receive_updated`, `unread_messages_count_updated`, and `order_updated`. `fastworks watch` prints those as JSON lines and can forward each one to a webhook.
 
+Attachments, work submissions, quotations, and buyer reviews go through the chat web app backend (`chat.fastwork.id/api`), which uses cookie auth and a same-origin `Origin` header. Details and payload shapes: [docs/chat-and-orders.md](docs/chat-and-orders.md).
+
 ## Actions that change your account
 
 These write to the live Fastwork account. The CLI asks for an explicit flag and the MCP tools require confirmation where the action cannot be undone.
 
 | Action | Effect | Guard |
 | --- | --- | --- |
-| `chat send` / `fastwork_chat_send` | buyer sees the message immediately | none, treat as sending a real reply |
+| `chat send` / `fastwork_chat_send*` | buyer sees the message or attachment immediately | none, treat as sending a real reply |
+| `order submit-work` / `fastwork_order_submit_work` | sends deliverables and notifies the buyer for approval | none |
+| `order quotation create` / `fastwork_quotation_create` | posts a priced proposal into the buyer's chat | none |
+| `order quotation cancel` / `fastwork_quotation_cancel` | withdraws the pending proposal | only before payment |
+| `order review` / `fastwork_order_review_buyer` | publishes your rating of the buyer | one-way |
 | `service submit` / `fastwork_service_submit` | service goes to review, often published straight away | none |
 | `service visible --show=false` | hides the service from search | reversible |
 | `service delete` / `fastwork_service_delete` | permanently removes the service | `--yes` flag / `confirm: true` |
@@ -340,6 +362,7 @@ docs/                   endpoint and field reference
 ## Docs
 
 - [docs/service-fields.md](docs/service-fields.md) — every writable service field, limits, validation rules, create-to-submit order
+- [docs/chat-and-orders.md](docs/chat-and-orders.md) — chat attachments, work submission, proposals, buyer reviews
 - [docs/fastwork-endpoints.md](docs/fastwork-endpoints.md) — full observed endpoint catalog per host
 
 ## Notes and limits

@@ -98,7 +98,29 @@ Realtime (Phoenix v2, JSON frames `[join_ref, ref, topic, event, payload]`):
 - push `send_message` with `{room_id, message, message_type, data, parent_message_id}`
 - server events: `new_message_received`, `message_updated`, `room_updated`, `read_receive_updated`, `unread_messages_count_updated`, `order_updated`
 
-Chat BFF on `chat.fastwork.id` (cookie auth, used by the web UI): `/api/user/user.me`, `/api/user/user.online`, `/api/user/user.getCoins`, `/api/v1/orders.listForChat`, `/api/notifications/notifications.get`, `/api/pre-message/preMessage.listPreMessage`, `/api/linkshell/stickers.listPacks`.
+Chat web app backend on `chat.fastwork.id/api` (cookie auth plus a same-origin `Origin` header):
+
+| Method | Path | Body |
+| --- | --- | --- |
+| POST | `upload/upload.chatImage?room_id=…&file_name=…` | raw bytes → `{image_object_key, thumbnail_object_key, …}` |
+| POST | `upload/upload.chatFile?room_id=…&file_name=…` | raw bytes → `{id, file_object_key, file_url}` |
+| POST | `v1/orders.getForChat` | `{order_id}` or `{order_code}` |
+| POST | `v1/orders.listForChat` | `{counterparty_user_id}` |
+| POST | `v1/orders.list` | filters |
+| POST | `v1/orders.createInquiry` | `{product_id, counterparty_user_id, source}` |
+| POST | `v1/orders.submitWork` | `{order_code, files[]}` |
+| POST | `v1/orders.listSubmitWorks` | `{order_id}` |
+| POST | `order/order.createQuotation` | `{order_id, payload}` |
+| POST | `order/order.cancelQuotation` | `{order_id}` |
+| POST | `order/order.getMilestoneQuotations` | `{master_order_id}` |
+| POST | `order/order.getMilestoneDetail` | `{order_id}` |
+| POST | `v1/quotationTemplates.list|create|update|delete` | template payloads |
+| POST | `review/review.submitSellerReviewBuyer` | `{order_id, payload{rating, description, nps_score}}` |
+| POST | `linkshell/rooms.listMedia` / `rooms.listFile` | `{room_id, limit}` |
+| POST | `linkshell/search.query` | `{room_id, query, limit}` |
+| POST | `user/user.me`, `user/user.online`, `notifications/notifications.get`, `pre-message/preMessage.*`, `linkshell/stickers.*` | `{}` or small payloads |
+
+Buyer-side operations exist on the same host (`v1/orders.approve`, `order/order.rejectWork`, `order/order.acceptQuotation`) but a seller session cannot use them. Payload details: [chat-and-orders.md](chat-and-orders.md).
 
 ## Error shapes
 

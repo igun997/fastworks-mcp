@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -21,13 +23,44 @@ func (e *env) newChatClients(ctx context.Context) (*fastwork.Client, *chat.Clien
 	if _, err := client.EnsureSession(ctx); err != nil {
 		return nil, nil, err
 	}
-	cfg := chat.DefaultConfig()
-	cfg.UserAgent = client.Config().UserAgent
-	chatClient, err := chat.New(cfg, client)
+	chatClient, err := chat.New(e.chatConfig(client), client)
 	if err != nil {
 		return nil, nil, err
 	}
 	return client, chatClient, nil
+}
+
+func (e *env) chatConfig(client *fastwork.Client) chat.Config {
+	cfg := chat.DefaultConfig()
+	cfg.UserAgent = client.Config().UserAgent
+	return cfg
+}
+
+// newChatBFF returns the chat web app backend client, used for attachments,
+// work submissions, and quotations.
+func (e *env) newChatBFF(ctx context.Context) (*fastwork.Client, *chat.BFF, error) {
+	client, err := e.authedClient(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	bff, err := chat.NewBFF(e.chatConfig(client), client)
+	if err != nil {
+		return nil, nil, err
+	}
+	return client, bff, nil
+}
+
+// newChatSocket starts the realtime socket and waits for the channel join.
+func (e *env) newChatSocket(ctx context.Context, client *fastwork.Client) (*chat.Socket, error) {
+	socket, err := chat.NewSocket(e.chatConfig(client), client)
+	if err != nil {
+		return nil, err
+	}
+	go func() { _ = socket.Run(ctx) }()
+	if err := waitForSocket(ctx, socket, 20*time.Second); err != nil {
+		return nil, err
+	}
+	return socket, nil
 }
 
 func runChat(ctx context.Context, e *env, args []string) error {
@@ -50,9 +83,11 @@ func runChat(ctx context.Context, e *env, args []string) error {
 		return chatUnsend(ctx, e, args)
 	case "unread":
 		return chatUnread(ctx, e, args)
+	case "media":
+		return chatMedia(ctx, e, args)
 	default:
 		fmt.Fprintf(e.stderr, "unknown chat subcommand %q\n", sub)
-		fmt.Fprintln(e.stderr, "available: rooms, room, messages, send, read, unsend, unread")
+		fmt.Fprintln(e.stderr, "available: rooms, room, messages, send, read, unsend, unread, media")
 		return ErrUsage
 	}
 }
@@ -171,8 +206,13 @@ func chatSend(ctx context.Context, e *env, args []string) error {
 	messageType := fs.String("type", "text", "message type")
 	parent := fs.String("reply-to", "", "parent message id")
 	stdin := fs.Bool("stdin", false, "read message text from stdin")
+	image := fs.String("image", "", "local image path to upload and send")
+	file := fs.String("file", "", "local file path to upload and send")
+	name := fs.String("name", "", "file name shown in chat (defaults to the base name)")
 	fs.Usage = func() {
 		fmt.Fprintln(e.stderr, "usage: fastworks chat send --room ROOM_ID --message TEXT")
+		fmt.Fprintln(e.stderr, "       fastworks chat send --room ROOM_ID --image progress.png")
+		fmt.Fprintln(e.stderr, "       fastworks chat send --room ROOM_ID --file report.pdf")
 		fs.PrintDefaults()
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -188,43 +228,105 @@ func chatSend(ctx context.Context, e *env, args []string) error {
 		}
 		*message = strings.TrimRight(string(raw), "\r\n")
 	}
-	if *roomID == "" || strings.TrimSpace(*message) == "" {
+	attachment := *image
+	if attachment == "" {
+		attachment = *file
+	}
+	if *roomID == "" || (attachment == "" && strings.TrimSpace(*message) == "") {
 		fs.Usage()
 		return ErrUsage
 	}
 
-	client, _, err := e.newChatClients(ctx)
+	client, bff, err := e.newChatBFF(ctx)
 	if err != nil {
 		return err
 	}
-	cfg := chat.DefaultConfig()
-	cfg.UserAgent = client.Config().UserAgent
-	socket, err := chat.NewSocket(cfg, client)
-	if err != nil {
-		return err
-	}
-
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go func() { _ = socket.Run(runCtx) }()
 
-	if err := waitForSocket(runCtx, socket, 20*time.Second); err != nil {
-		return err
+	var upload any
+	var payload []byte
+	fileName := *name
+	if attachment != "" {
+		payload, err = os.ReadFile(attachment)
+		if err != nil {
+			return fmt.Errorf("read attachment: %w", err)
+		}
+		if fileName == "" {
+			fileName = filepath.Base(attachment)
+		}
+		if *image != "" {
+			upload, err = bff.UploadImage(runCtx, *roomID, fileName, "", payload)
+		} else {
+			upload, err = bff.UploadFile(runCtx, *roomID, fileName, "", payload)
+		}
+		if err != nil {
+			return err
+		}
 	}
-	reply, err := socket.SendMessage(runCtx, chat.SendMessageInput{
-		RoomID:          *roomID,
-		Message:         *message,
-		MessageType:     *messageType,
-		ParentMessageID: *parent,
-	})
+
+	socket, err := e.newChatSocket(runCtx, client)
 	if err != nil {
 		return err
+	}
+
+	var reply json.RawMessage
+	switch typed := upload.(type) {
+	case *chat.ImageUpload:
+		reply, err = socket.SendImage(runCtx, *roomID, typed, fileName, "")
+	case *chat.FileUpload:
+		reply, err = socket.SendFile(runCtx, *roomID, typed, fileName, "", len(payload))
+	default:
+		reply, err = socket.SendMessage(runCtx, chat.SendMessageInput{
+			RoomID:          *roomID,
+			Message:         *message,
+			MessageType:     *messageType,
+			ParentMessageID: *parent,
+		})
+	}
+	if err != nil {
+		return err
+	}
+
+	// Send an optional caption after the attachment, matching the web app.
+	if upload != nil && strings.TrimSpace(*message) != "" {
+		if _, err := socket.SendMessage(runCtx, chat.SendMessageInput{RoomID: *roomID, Message: *message}); err != nil {
+			return err
+		}
 	}
 	if len(reply) > 0 {
 		printBody(e, reply)
 		return nil
 	}
 	fmt.Fprintln(e.stdout, "message sent")
+	return nil
+}
+
+func chatMedia(ctx context.Context, e *env, args []string) error {
+	fs := newFlagSet(e, "chat media")
+	roomID := fs.String("room", "", "room id")
+	limit := fs.Int("limit", 20, "maximum items")
+	files := fs.Bool("files", false, "list files instead of images")
+	if err := parseFlags(fs, args); err != nil {
+		return usageOrHelp(err)
+	}
+	if rest := fs.Args(); *roomID == "" && len(rest) > 0 {
+		*roomID = rest[0]
+	}
+	_, bff, err := e.newChatBFF(ctx)
+	if err != nil {
+		return err
+	}
+	var data json.RawMessage
+	if *files {
+		data, err = bff.RoomFiles(ctx, *roomID, *limit)
+	} else {
+		data, err = bff.RoomMedia(ctx, *roomID, *limit)
+	}
+	if err != nil {
+		return err
+	}
+	printBody(e, data)
 	return nil
 }
 
@@ -339,9 +441,7 @@ func runWatch(ctx context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg := chat.DefaultConfig()
-	cfg.UserAgent = client.Config().UserAgent
-	socket, err := chat.NewSocket(cfg, client)
+	socket, err := chat.NewSocket(e.chatConfig(client), client)
 	if err != nil {
 		return err
 	}
