@@ -214,3 +214,76 @@ func TestSendMessageValidation(t *testing.T) {
 		t.Fatal("expected error when not connected")
 	}
 }
+
+func TestSocketSendImageAndFilePayloads(t *testing.T) {
+	stub := newPhoenixStub(t, "ok")
+	socket, err := NewSocket(stub.config(), StaticToken{Token: "token-1", User: "user-1"})
+	if err != nil {
+		t.Fatalf("new socket: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = socket.Run(ctx) }()
+	_ = waitConnected(t, socket)
+
+	if _, err := socket.SendImage(ctx, "room-1", &ImageUpload{
+		ImageObjectKey:     "chats/r1/images/a.png",
+		ThumbnailObjectKey: "chats/r1/images/b.png",
+	}, "cover.png", ""); err != nil {
+		t.Fatalf("send image: %v", err)
+	}
+
+	select {
+	case payload := <-stub.sends:
+		if payload["message_type"] != "image" || payload["message"] != "IMAGE" {
+			t.Fatalf("image payload = %+v", payload)
+		}
+		data, ok := payload["data"].(map[string]any)
+		if !ok {
+			t.Fatalf("data = %T", payload["data"])
+		}
+		if data["url"] != "chats/r1/images/a.png" || data["thumbnailUrl"] != "chats/r1/images/b.png" {
+			t.Fatalf("image data = %+v", data)
+		}
+		if data["file_name"] != "cover.png" {
+			t.Fatalf("file name = %v", data["file_name"])
+		}
+		if id, _ := data["gallery_id"].(string); len(id) != 36 {
+			t.Fatalf("gallery id = %v", data["gallery_id"])
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("image send not observed")
+	}
+
+	if _, err := socket.SendFile(ctx, "room-1", &FileUpload{FileObjectKey: "chats/r1/files/a.pdf"}, "report.pdf", "", 4096); err != nil {
+		t.Fatalf("send file: %v", err)
+	}
+	select {
+	case payload := <-stub.sends:
+		if payload["message_type"] != "file" || payload["message"] != "FILE" {
+			t.Fatalf("file payload = %+v", payload)
+		}
+		data, _ := payload["data"].(map[string]any)
+		if data["url"] != "chats/r1/files/a.pdf" || data["file_type"] != "application/pdf" {
+			t.Fatalf("file data = %+v", data)
+		}
+		if size, _ := data["size"].(float64); int(size) != 4096 {
+			t.Fatalf("size = %v", data["size"])
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("file send not observed")
+	}
+}
+
+func TestSendAttachmentValidation(t *testing.T) {
+	socket, err := NewSocket(DefaultConfig(), StaticToken{Token: "t", User: "user-1"})
+	if err != nil {
+		t.Fatalf("new socket: %v", err)
+	}
+	if _, err := socket.SendImage(context.Background(), "room-1", nil, "a.png", ""); err == nil {
+		t.Fatal("expected error without upload result")
+	}
+	if _, err := socket.SendFile(context.Background(), "room-1", &FileUpload{}, "a.pdf", "", 1); err == nil {
+		t.Fatal("expected error without object key")
+	}
+}

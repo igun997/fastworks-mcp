@@ -427,3 +427,64 @@ func errText(err error) string {
 	}
 	return err.Error()
 }
+
+// SendImage posts an uploaded image to a room. galleryID groups several images
+// sent together; pass an empty string to generate one.
+func (s *Socket) SendImage(ctx context.Context, roomID string, upload *ImageUpload, fileName, galleryID string) (json.RawMessage, error) {
+	if upload == nil || upload.ImageObjectKey == "" {
+		return nil, errors.New("chat send image: upload result is required")
+	}
+	if galleryID == "" {
+		id, err := NewGalleryID()
+		if err != nil {
+			return nil, err
+		}
+		galleryID = id
+	}
+	if fileName == "" {
+		fileName = "image"
+	}
+	data, err := json.Marshal(map[string]any{
+		"file_name":    fileName,
+		"url":          upload.ImageObjectKey,
+		"thumbnailUrl": upload.ThumbnailObjectKey,
+		"gallery_id":   galleryID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("chat send image: encode data: %w", err)
+	}
+	return s.SendMessage(ctx, SendMessageInput{
+		RoomID:      roomID,
+		Message:     "IMAGE",
+		MessageType: "image",
+		Data:        data,
+	})
+}
+
+// SendFile posts an uploaded file to a room.
+func (s *Socket) SendFile(ctx context.Context, roomID string, upload *FileUpload, fileName, contentType string, size int) (json.RawMessage, error) {
+	if upload == nil || upload.FileObjectKey == "" {
+		return nil, errors.New("chat send file: upload result is required")
+	}
+	if fileName == "" {
+		fileName = "file"
+	}
+	if contentType == "" {
+		contentType = ContentTypeFor(fileName)
+	}
+	data, err := json.Marshal(map[string]any{
+		"file_name": fileName,
+		"file_type": contentType,
+		"size":      size,
+		"url":       upload.FileObjectKey,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("chat send file: encode data: %w", err)
+	}
+	return s.SendMessage(ctx, SendMessageInput{
+		RoomID:      roomID,
+		Message:     "FILE",
+		MessageType: "file",
+		Data:        data,
+	})
+}
