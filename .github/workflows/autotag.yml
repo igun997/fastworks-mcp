@@ -15,6 +15,12 @@ on:
 permissions:
   contents: write
 
+# Two merges landing seconds apart both computed the same next tag and one tag
+# push was rejected, so runs on main are serialised.
+concurrency:
+  group: autotag-main
+  cancel-in-progress: false
+
 jobs:
   tag:
     runs-on: ubuntu-latest
@@ -40,6 +46,9 @@ jobs:
           FORCE_BUMP: ${{ github.event.inputs.bump }}
         run: |
           set -euo pipefail
+
+          # Pick up tags pushed by a run that finished after this checkout.
+          git fetch --tags --force --quiet
 
           latest="$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
           if [ -z "$latest" ]; then
@@ -105,6 +114,12 @@ jobs:
             patch) patch=$((patch + 1)) ;;
           esac
 
+          # Skip over versions that already exist, which can happen when a tag
+          # was pushed manually between runs.
+          while git rev-parse -q --verify "refs/tags/v${major}.${minor}.${patch}" >/dev/null; do
+            patch=$((patch + 1))
+          done
+
           tag="v${major}.${minor}.${patch}"
           echo "bump=${bump} -> ${tag}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
@@ -119,7 +134,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$TAG" -m "$TAG"
-          git push origin "$TAG"
+          if ! git push origin "$TAG"; then
+            echo "::error::tag $TAG already exists on the remote; re-run this workflow to pick the next version"
+            exit 1
+          fi
 
   release:
     needs: tag
