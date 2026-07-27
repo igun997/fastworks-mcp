@@ -47,6 +47,8 @@ func commands() []command {
 		{"withdrawals", "list withdrawals, balance, and payout accounts", runWithdrawals},
 		{"stats", "seller scorecard, income, and product performance", runStats},
 		{"chat", "rooms, history, send, read, unread", runChat},
+		{"jobboard", "browse jobs and bid with freelance offers", runJobboard},
+		{"rewards", "points, missions, claims, catalog, redeem", runRewards},
 		{"watch", "stream realtime chat and order events", runWatch},
 		{"presence", "send seller online presence check-in", runPresence},
 		{"notifications", "list order and account notifications", runNotifications},
